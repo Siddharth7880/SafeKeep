@@ -125,14 +125,14 @@ export default function VerifyEmailPage() {
         </button>
 
         <p className="text-muted text-sm" style={{ marginTop: 20 }}>
-          Didn't get the code? Check your spam folder or{' '}
+          Didn't get the code? Check your spam folder, or{' '}
           <button
             style={{ background: 'none', border: 'none', color: 'var(--primary-light)', fontWeight: 600, cursor: 'pointer', fontSize: 'inherit', padding: 0 }}
-            onClick={() => toast.error('Re-registration required to resend.')}
+            onClick={() => navigate('/register')}
           >
-            go back
+            register again
           </button>
-          .
+          {' '}to resend.
         </p>
       </div>
     </div>

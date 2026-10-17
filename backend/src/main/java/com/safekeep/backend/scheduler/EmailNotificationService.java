@@ -40,6 +40,7 @@ public class EmailNotificationService {
     @Value("${brevo.sender.name:SafeKeep — Digital Legacy}")
     private String fromName;
 
+    @org.springframework.scheduling.annotation.Async
     public void sendCheckinReminder(User user, int hoursRemaining) {
         try {
             Context ctx = new Context();
@@ -73,6 +74,7 @@ public class EmailNotificationService {
         }
     }
 
+    @org.springframework.scheduling.annotation.Async
     public void sendWelcomeEmail(User user) {
         try {
             Context ctx = new Context();
@@ -86,6 +88,7 @@ public class EmailNotificationService {
         }
     }
 
+    @org.springframework.scheduling.annotation.Async
     public void sendUrgentReminder(User user) {
         try {
             Context ctx = new Context();
@@ -99,6 +102,7 @@ public class EmailNotificationService {
         }
     }
 
+    @org.springframework.scheduling.annotation.Async
     public void sendReleaseNotification(Recipient recipient, User user, byte[] zipBytes, String zipPassword) {
         try {
             Context ctx = new Context();
@@ -156,7 +160,7 @@ public class EmailNotificationService {
     @org.springframework.scheduling.annotation.Async
     public void sendPasswordResetEmail(User user, String token) {
         try {
-            log.info("Password reset link for {}: {}/reset-password?token={}", user.getEmail(), baseUrl, token);
+            log.info("Password reset email dispatched for: {}", user.getEmail());
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
             ctx.setVariable("resetLink", baseUrl + "/reset-password?token=" + token);
