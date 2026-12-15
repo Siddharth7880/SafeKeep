@@ -117,6 +117,9 @@ export default function VaultPage() {
   // ==================== View Modal Handlers ====================
 
   const handleCloseViewModal = () => {
+    if (decryptedFileUrl) {
+      URL.revokeObjectURL(decryptedFileUrl);
+    }
     setViewItem(null);
     setViewPassword('');
     setShowViewPw(false);
@@ -283,7 +286,11 @@ export default function VaultPage() {
       let fileIv          = null;
       let originalFileName = null;
       if (data.file && data.file.length > 0) {
-        const file        = data.file[0];
+        const file = data.file[0];
+        if (file.size > 10 * 1024 * 1024) {
+          toast.error('File must be 10MB or smaller');
+          return;
+        }
         originalFileName  = file.name;
         const fileBuffer  = await file.arrayBuffer();
         const encrypted   = await encryptFile(fileBuffer, dek);

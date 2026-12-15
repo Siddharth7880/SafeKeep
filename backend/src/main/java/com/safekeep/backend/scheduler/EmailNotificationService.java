@@ -15,6 +15,8 @@ import org.springframework.web.client.RestTemplate;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -46,7 +48,7 @@ public class EmailNotificationService {
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
             ctx.setVariable("hoursRemaining", hoursRemaining);
-            ctx.setVariable("checkinUrl", baseUrl + "/dashboard");
+            ctx.setVariable("checkinUrl", normalizedBaseUrl() + "/dashboard");
             ctx.setVariable("nextDeadline", user.getNextCheckinDeadline());
 
             String html = templateEngine.process("email/checkin-reminder", ctx);
@@ -64,7 +66,8 @@ public class EmailNotificationService {
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
             ctx.setVariable("verificationCode", code);
-            String verificationLink = baseUrl + "/verify-email?email=" + user.getEmail() + "&code=" + code;
+            String encodedEmail = URLEncoder.encode(user.getEmail(), StandardCharsets.UTF_8);
+            String verificationLink = normalizedBaseUrl() + "/verify-email?email=" + encodedEmail + "&code=" + code;
             ctx.setVariable("verificationLink", verificationLink);
 
             String html = templateEngine.process("email/email-verification", ctx);
@@ -79,7 +82,7 @@ public class EmailNotificationService {
         try {
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
-            ctx.setVariable("dashboardUrl", baseUrl + "/dashboard");
+            ctx.setVariable("dashboardUrl", normalizedBaseUrl() + "/dashboard");
 
             String html = templateEngine.process("email/email-welcome", ctx);
             sendEmail(user.getEmail(), "Welcome to SafeKeep! Account Activated 🎉", html);
@@ -93,7 +96,7 @@ public class EmailNotificationService {
         try {
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
-            ctx.setVariable("checkinUrl", baseUrl + "/dashboard");
+            ctx.setVariable("checkinUrl", normalizedBaseUrl() + "/dashboard");
 
             String html = templateEngine.process("email/urgent-reminder", ctx);
             sendEmail(user.getEmail(), "🚨 URGENT: SafeKeep — Final Check-In Warning", html);
@@ -109,7 +112,7 @@ public class EmailNotificationService {
             ctx.setVariable("recipientName", recipient.getName());
             ctx.setVariable("userName", user.getFullName());
             ctx.setVariable("zipPassword", zipPassword);
-            ctx.setVariable("baseUrl", baseUrl);
+            ctx.setVariable("baseUrl", normalizedBaseUrl());
 
             String html = templateEngine.process("email/release-notification", ctx);
             sendEmailWithAttachment(recipient.getEmail(),
@@ -125,7 +128,15 @@ public class EmailNotificationService {
         sendEmailWithAttachment(to, subject, htmlContent, null, null);
     }
 
+    private String normalizedBaseUrl() {
+        return baseUrl == null ? "" : baseUrl.replaceAll("/+$", "");
+    }
+
     private void sendEmailWithAttachment(String to, String subject, String htmlContent, byte[] attachment, String attachmentName) throws Exception {
+        if (brevoApiKey == null || brevoApiKey.isBlank() || "your-brevo-api-key".equals(brevoApiKey)) {
+            log.warn("BREVO_API_KEY is not configured — skipping email '{}' to {}", subject, to);
+            return;
+        }
         String url = "https://api.brevo.com/v3/smtp/email";
 
         HttpHeaders headers = new HttpHeaders();
@@ -163,7 +174,7 @@ public class EmailNotificationService {
             log.info("Password reset email dispatched for: {}", user.getEmail());
             Context ctx = new Context();
             ctx.setVariable("userName", user.getFullName());
-            ctx.setVariable("resetLink", baseUrl + "/reset-password?token=" + token);
+            ctx.setVariable("resetLink", normalizedBaseUrl() + "/reset-password?token=" + token);
             String html = templateEngine.process("email/password-reset", ctx);
             sendEmail(user.getEmail(), "Reset your SafeKeep Password", html);
         } catch (Exception e) {

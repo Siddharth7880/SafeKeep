@@ -1,29 +1,23 @@
 package com.safekeep.backend.scheduler;
 
 import com.safekeep.backend.entity.Recipient;
-import com.safekeep.backend.entity.ReleaseToken;
 import com.safekeep.backend.entity.User;
 import com.safekeep.backend.entity.VaultItem;
 import com.safekeep.backend.enums.AuditEventType;
-import com.safekeep.backend.repository.ReleaseTokenRepository;
 import com.safekeep.backend.repository.VaultItemRepository;
 import com.safekeep.backend.service.AuditLogService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDateTime;
 import java.util.*;
 
 /**
  * Handles the actual content release process:
- * 1. Generates signed, expiring access tokens for each recipient
- * 2. Emails recipients their access links
+ * 1. Decrypts active vault items via server-wrapped DEK and packs encrypted AES-256 ZIP per recipient
+ * 2. Emails recipients their encrypted vault ZIP + password
  * 3. Records release in audit log
  *
  * Idempotent: checks releasedAt before executing.
@@ -34,16 +28,9 @@ import java.util.*;
 public class ContentReleaseJob {
 
     private final VaultItemRepository vaultItemRepository;
-    private final ReleaseTokenRepository releaseTokenRepository;
     private final AuditLogService auditLogService;
     private final EmailNotificationService emailNotificationService;
     private final com.safekeep.backend.service.impl.VaultService vaultService;
-
-    @Value("${app.release.token-secret}")
-    private String releaseTokenSecret;
-
-    @Value("${app.release.token-expiry-hours}")
-    private int tokenExpiryHours;
 
     @Transactional
     public void releaseContent(User user) {
@@ -75,8 +62,9 @@ public class ContentReleaseJob {
             String randomPassword = UUID.randomUUID().toString().substring(0, 8);
             byte[] zipBytes = null;
             
+            java.io.File zipTemp = null;
             try {
-                java.io.File zipTemp = java.io.File.createTempFile("SecureVault", ".zip");
+                zipTemp = java.io.File.createTempFile("SecureVault", ".zip");
                 net.lingala.zip4j.model.ZipParameters zipParameters = new net.lingala.zip4j.model.ZipParameters();
                 zipParameters.setEncryptFiles(true);
                 zipParameters.setEncryptionMethod(net.lingala.zip4j.model.enums.EncryptionMethod.AES);
@@ -107,9 +95,15 @@ public class ContentReleaseJob {
                     }
                 }
                 zipBytes = java.nio.file.Files.readAllBytes(zipTemp.toPath());
-                zipTemp.delete();
             } catch (Exception e) {
                 log.error("Failed to create ZIP file for recipient {}: {}", recipient.getEmail(), e.getMessage());
+            } finally {
+                if (zipTemp != null) {
+                    try {
+                        java.nio.file.Files.deleteIfExists(zipTemp.toPath());
+                    } catch (Exception ignored) {
+                    }
+                }
             }
 
             if (zipBytes != null) {

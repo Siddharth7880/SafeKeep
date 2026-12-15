@@ -23,9 +23,9 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build and run unit tests (AesEncryptionUtilTest)
+      - name: Build and run unit tests
         working-directory: backend
-        run: ./mvnw -B test -Dtest="AesEncryptionUtilTest" -DfailIfNoTests=false
+        run: ./mvnw -B test -Dtest="AesEncryptionUtilTest,JwtUtilTest,RateLimitFilterTest,AuthServiceUnitTest,RecipientServiceUnitTest" -DfailIfNoTests=false
 
       - name: Compile production code
         working-directory: backend
@@ -56,7 +56,7 @@ jobs:
           APP_JWT_SECRET: ${{ secrets.APP_JWT_SECRET || 'ci-test-jwt-secret-minimum-32-chars-long' }}
           APP_RELEASE_TOKEN_SECRET: ${{ secrets.APP_RELEASE_TOKEN_SECRET || 'ci-test-release-secret-32-chars!!' }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY || 'test-brevo-key' }}
-        run: ./mvnw -B test -Dtest="VaultIntegrationTest" -DfailIfNoTests=false
+        run: ./mvnw -B test -Dtest="VaultIntegrationTest,AuthControllerIntegrationTest" -DfailIfNoTests=false
 
   # ==================== Frontend ====================
   frontend:
@@ -84,6 +84,8 @@ jobs:
 
       - name: Build production bundle
         working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'http://localhost:8080' }}
         run: npm run build
 
   # ==================== Security Scan ====================

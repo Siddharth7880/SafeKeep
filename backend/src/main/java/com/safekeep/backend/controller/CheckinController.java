@@ -75,7 +75,6 @@ public class CheckinController {
     }
 
     private String getClientIp(HttpServletRequest request) {
-        String xfHeader = request.getHeader("X-Forwarded-For");
-        return xfHeader != null ? xfHeader.split(",")[0].trim() : request.getRemoteAddr();
+        return request.getRemoteAddr();
     }
 }

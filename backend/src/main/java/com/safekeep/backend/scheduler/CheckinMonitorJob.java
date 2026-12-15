@@ -42,6 +42,10 @@ public class CheckinMonitorJob implements Job {
         List<User> users = userRepository.findAllByStatus(UserStatus.ACTIVE);
 
         for (User user : users) {
+            if (user.getNextCheckinDeadline() == null) {
+                log.warn("User {} is ACTIVE but has null nextCheckinDeadline — skipping", user.getId());
+                continue;
+            }
             // Transition to MISSED_CHECKIN and GRACE_PERIOD if deadline passed
             if (now.isAfter(user.getNextCheckinDeadline())) {
                 userStatusTransitionService.triggerMissedCheckin(user);

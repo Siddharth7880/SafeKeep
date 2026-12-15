@@ -86,8 +86,21 @@ public class AuthController {
     @Operation(summary = "Get profile photo")
     public ResponseEntity<org.springframework.core.io.Resource> getProfilePhoto(@PathVariable String filename) {
         org.springframework.core.io.Resource file = authService.getProfilePhoto(filename);
+        String lower = filename.toLowerCase();
+        org.springframework.http.MediaType mediaType = org.springframework.http.MediaType.APPLICATION_OCTET_STREAM;
+        if (lower.endsWith(".png")) {
+            mediaType = org.springframework.http.MediaType.IMAGE_PNG;
+        } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+            mediaType = org.springframework.http.MediaType.IMAGE_JPEG;
+        } else if (lower.endsWith(".gif")) {
+            mediaType = org.springframework.http.MediaType.IMAGE_GIF;
+        } else if (lower.endsWith(".webp")) {
+            mediaType = org.springframework.http.MediaType.parseMediaType("image/webp");
+        }
         return ResponseEntity.ok()
-                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline; filename=" + file.getFilename())
+                .contentType(mediaType)
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "public, max-age=86400")
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + file.getFilename() + "\"")
                 .body(file);
     }
 
@@ -137,7 +150,6 @@ public class AuthController {
     }
 
     private String getClientIp(HttpServletRequest request) {
-        String xfHeader = request.getHeader("X-Forwarded-For");
-        return xfHeader != null ? xfHeader.split(",")[0].trim() : request.getRemoteAddr();
+        return request.getRemoteAddr();
     }
 }

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Per-IP rate limiting filter using Bucket4j token-bucket algorithm.
@@ -26,37 +27,51 @@ import java.util.concurrent.ConcurrentHashMap;
  *   POST /api/auth/forgot-password — 3  attempts / 15 minutes  (email enumeration guard)
  *   /api/vault/**                  — 60 requests / minute      (vault operation throttle)
  *
- * Implementation: in-memory ConcurrentHashMap<IP + endpoint_key, Bucket>.
- * This is correct for a single-instance deployment. For clustered deployments,
- * replace with Bucket4j's JCache/Redis backend so buckets are shared across nodes.
- *
- * IP extraction: reads X-Forwarded-For first (for reverse proxy / load balancer deployments),
- * falls back to getRemoteAddr() for direct connections.
+ * Implementation: bounded in-memory ConcurrentHashMap with idle-entry eviction so memory
+ * cannot grow unboundedly under sustained traffic. Relies on Tomcat's RemoteIpValve
+ * (server.forward-headers-strategy=native) to safely resolve getRemoteAddr() behind trusted proxies.
  */
 @Component
 @Order(1) // runs before JWT filter
 @Slf4j
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    // Separate bucket maps per limit policy — cleaner than a single shared map with complex keys
-    private final Map<String, Bucket> loginBuckets        = new ConcurrentHashMap<>();
-    private final Map<String, Bucket> registerBuckets     = new ConcurrentHashMap<>();
-    private final Map<String, Bucket> forgotPasswordBuckets = new ConcurrentHashMap<>();
-    private final Map<String, Bucket> vaultBuckets        = new ConcurrentHashMap<>();
+    private static final int MAX_BUCKETS_PER_MAP = 10_000;
+    private static final long BUCKET_IDLE_TTL_MS = Duration.ofHours(2).toMillis();
+    private static final int CLEANUP_INTERVAL    = 256;
+
+    private static final class BucketEntry {
+        final Bucket bucket;
+        volatile long lastAccessedMs;
+
+        BucketEntry(Bucket bucket, long now) {
+            this.bucket = bucket;
+            this.lastAccessedMs = now;
+        }
+    }
+
+    private final Map<String, BucketEntry> loginBuckets          = new ConcurrentHashMap<>();
+    private final Map<String, BucketEntry> registerBuckets       = new ConcurrentHashMap<>();
+    private final Map<String, BucketEntry> forgotPasswordBuckets = new ConcurrentHashMap<>();
+    private final Map<String, BucketEntry> vaultBuckets          = new ConcurrentHashMap<>();
+    private final AtomicInteger requestCounter = new AtomicInteger(0);
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
 
-        String ip  = extractClientIp(request);
-        String uri = request.getRequestURI();
+        String ip     = extractClientIp(request);
+        String uri    = request.getRequestURI();
         String method = request.getMethod();
+
+        if (requestCounter.incrementAndGet() % CLEANUP_INTERVAL == 0) {
+            evictExpiredEntries();
+        }
 
         Bucket bucket = resolveBucket(ip, uri, method);
 
         if (bucket == null) {
-            // Endpoint is not rate-limited — pass through
             filterChain.doFilter(request, response);
             return;
         }
@@ -71,40 +86,47 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     // ==================== Bucket Resolution ====================
 
-    /**
-     * Returns the correct bucket for the request, or null if the endpoint is not rate-limited.
-     */
     private Bucket resolveBucket(String ip, String uri, String method) {
-        // POST /api/auth/login — 10 per 15 minutes
         if ("POST".equalsIgnoreCase(method) && uri.equals("/api/auth/login")) {
-            return loginBuckets.computeIfAbsent(ip, k -> buildBucket(10, Duration.ofMinutes(15)));
+            return getOrCreateBucket(loginBuckets, ip, 10, Duration.ofMinutes(15));
         }
 
-        // POST /api/auth/register — 5 per hour
         if ("POST".equalsIgnoreCase(method) && uri.equals("/api/auth/register")) {
-            return registerBuckets.computeIfAbsent(ip, k -> buildBucket(5, Duration.ofHours(1)));
+            return getOrCreateBucket(registerBuckets, ip, 5, Duration.ofHours(1));
         }
 
-        // POST /api/auth/forgot-password — 3 per 15 minutes (anti-enumeration)
         if ("POST".equalsIgnoreCase(method) && uri.equals("/api/auth/forgot-password")) {
-            return forgotPasswordBuckets.computeIfAbsent(ip, k -> buildBucket(3, Duration.ofMinutes(15)));
+            return getOrCreateBucket(forgotPasswordBuckets, ip, 3, Duration.ofMinutes(15));
         }
 
-        // /api/vault/** (all methods) — 60 per minute
         if (uri.startsWith("/api/vault/")) {
-            return vaultBuckets.computeIfAbsent(ip, k -> buildBucket(60, Duration.ofMinutes(1)));
+            return getOrCreateBucket(vaultBuckets, ip, 60, Duration.ofMinutes(1));
         }
 
-        return null; // not rate-limited
+        return null;
     }
 
-    /**
-     * Builds a greedy-refill token bucket.
-     * Greedy refill: tokens are added continuously (not in bursts) — smoother throttling.
-     *
-     * @param capacity  max tokens in the bucket (equals the max burst)
-     * @param period    time window over which capacity refills fully
-     */
+    private Bucket getOrCreateBucket(Map<String, BucketEntry> map, String ip, long capacity, Duration period) {
+        long now = System.currentTimeMillis();
+        BucketEntry existing = map.get(ip);
+        if (existing != null) {
+            existing.lastAccessedMs = now;
+            return existing.bucket;
+        }
+
+        if (map.size() >= MAX_BUCKETS_PER_MAP) {
+            evictMap(map, now);
+            if (map.size() >= MAX_BUCKETS_PER_MAP) {
+                // Hard cap fallback: clear oldest half if still full under DDoS
+                map.clear();
+            }
+        }
+
+        BucketEntry created = map.computeIfAbsent(ip, k -> new BucketEntry(buildBucket(capacity, period), now));
+        created.lastAccessedMs = now;
+        return created.bucket;
+    }
+
     private Bucket buildBucket(long capacity, Duration period) {
         Bandwidth limit = Bandwidth.builder()
                 .capacity(capacity)
@@ -113,35 +135,38 @@ public class RateLimitFilter extends OncePerRequestFilter {
         return Bucket.builder().addLimit(limit).build();
     }
 
+    private void evictExpiredEntries() {
+        long now = System.currentTimeMillis();
+        evictMap(loginBuckets, now);
+        evictMap(registerBuckets, now);
+        evictMap(forgotPasswordBuckets, now);
+        evictMap(vaultBuckets, now);
+    }
+
+    private void evictMap(Map<String, BucketEntry> map, long now) {
+        map.entrySet().removeIf(entry -> (now - entry.getValue().lastAccessedMs) > BUCKET_IDLE_TTL_MS);
+    }
+
     // ==================== Helpers ====================
 
     /**
-     * Extracts the real client IP, accounting for reverse proxies.
-     * Reads X-Forwarded-For first (set by Nginx, AWS ALB, Cloudflare, etc.),
-     * takes only the leftmost IP (the original client), and falls back to
-     * getRemoteAddr() for direct connections.
+     * Uses request.getRemoteAddr(), which Tomcat RemoteIpValve populates safely from
+     * X-Forwarded-For only when the request comes through a trusted internal proxy.
      */
     private String extractClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            // X-Forwarded-For may contain a chain: "client, proxy1, proxy2"
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        String remoteAddr = request.getRemoteAddr();
+        return (remoteAddr != null && !remoteAddr.isBlank()) ? remoteAddr : "unknown";
     }
 
-    /**
-     * Writes a RFC-7807-style JSON 429 response.
-     */
     private void sendTooManyRequestsResponse(HttpServletResponse response, String uri)
             throws IOException {
-        response.setStatus(HttpServletResponse.SC_OK); // set first to avoid default error page
         response.setStatus(429);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        String safeUri = uri == null ? "" : uri.replace("\\", "\\\\").replace("\"", "\\\"");
         response.getWriter().write(
                 "{\"status\":429,\"error\":\"Too Many Requests\"," +
-                "\"message\":\"You have exceeded the rate limit for this endpoint. Please wait before retrying.\","+
-                "\"path\":\"" + uri + "\"}"
+                "\"message\":\"You have exceeded the rate limit for this endpoint. Please wait before retrying.\"," +
+                "\"path\":\"" + safeUri + "\"}"
         );
     }
 }

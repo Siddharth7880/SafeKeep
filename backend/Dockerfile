@@ -2,7 +2,7 @@
 FROM maven:3.9.7-eclipse-temurin-21 AS build
 WORKDIR /app
 
-# Copy the pom.xml and download dependencies first (this caches dependencies to speed up subsequent builds)
+# Copy the pom.xml and download dependencies first (caches dependencies between builds)
 COPY pom.xml .
 RUN mvn dependency:go-offline
 
@@ -14,18 +14,24 @@ RUN mvn clean package -DskipTests
 FROM eclipse-temurin:21-jre-jammy
 WORKDIR /app
 
+# Install curl for health checks and create a non-root user
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system safekeep \
+    && useradd --system --gid safekeep --create-home safekeep \
+    && mkdir -p /app/uploads/profiles \
+    && chown -R safekeep:safekeep /app
+
 # Copy the built jar file from the build stage
-COPY --from=build /app/target/*.jar app.jar
+COPY --from=build --chown=safekeep:safekeep /app/target/*.jar app.jar
 
-# Install curl for health checks
-RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+USER safekeep
 
-# Expose port 8080
+# Default port (overridable via PORT env var on PaaS platforms)
 EXPOSE 8080
 
-# Health check — Render uses this to know when the app is ready
+# Health check — adapts to PORT if injected by host (e.g., Render)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-  CMD curl -f http://localhost:8080/actuator/health || exit 1
+  CMD sh -c 'curl -f "http://localhost:${PORT:-8080}/actuator/health" || exit 1'
 
-# Run the application
 ENTRYPOINT ["java", "-jar", "app.jar"]

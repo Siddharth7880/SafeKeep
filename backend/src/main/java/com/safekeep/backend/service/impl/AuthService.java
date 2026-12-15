@@ -41,6 +41,9 @@ public class AuthService {
 
     private final EmailNotificationService emailNotificationService;
 
+    @org.springframework.beans.factory.annotation.Value("${app.upload.dir:uploads}")
+    private String uploadDir = "uploads";
+
     @Transactional
     public AuthResponse register(RegisterRequest request) {
         java.util.Optional<User> existingUserOpt = userRepository.findByEmail(request.getEmail());
@@ -195,40 +198,76 @@ public class AuthService {
 
     @Transactional
     public UserProfileResponse uploadProfilePhoto(UUID userId, org.springframework.web.multipart.MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Please select an image file to upload");
+        }
+        if (file.getSize() > 5L * 1024 * 1024) {
+            throw new IllegalArgumentException("Profile photo must be smaller than 5MB");
+        }
+
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "";
+        String ext = originalName.contains(".")
+                ? originalName.substring(originalName.lastIndexOf(".")).toLowerCase()
+                : "";
+        if (!java.util.Set.of(".jpg", ".jpeg", ".png", ".webp", ".gif").contains(ext)) {
+            throw new IllegalArgumentException("Only JPG, PNG, WebP, or GIF images are allowed");
+        }
+
         try {
             User user = userRepository.findById(userId).orElseThrow();
-            String dirPath = "uploads/profiles/";
-            java.io.File dir = new java.io.File(dirPath);
-            if (!dir.exists()) dir.mkdirs();
-            
-            String ext = "";
-            if (file.getOriginalFilename() != null && file.getOriginalFilename().contains(".")) {
-                ext = file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf("."));
+            java.nio.file.Path baseDir = java.nio.file.Paths.get(uploadDir, "profiles").toAbsolutePath().normalize();
+            java.nio.file.Files.createDirectories(baseDir);
+
+            // Clean up previous local photo if present
+            String oldUrl = user.getProfilePhotoUrl();
+            if (oldUrl != null && oldUrl.startsWith("/api/auth/photo/")) {
+                String oldFilename = oldUrl.substring("/api/auth/photo/".length());
+                java.nio.file.Path oldPath = baseDir.resolve(oldFilename).normalize();
+                if (oldPath.startsWith(baseDir)) {
+                    java.nio.file.Files.deleteIfExists(oldPath);
+                }
             }
-            String filename = UUID.randomUUID().toString() + ext;
-            java.nio.file.Path path = java.nio.file.Paths.get(dirPath, filename);
-            java.nio.file.Files.copy(file.getInputStream(), path, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            
+
+            String filename = UUID.randomUUID() + ext;
+            java.nio.file.Path targetPath = baseDir.resolve(filename).normalize();
+            if (!targetPath.startsWith(baseDir)) {
+                throw new IllegalArgumentException("Invalid file path");
+            }
+            try (java.io.InputStream in = file.getInputStream()) {
+                java.nio.file.Files.copy(in, targetPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+
             user.setProfilePhotoUrl("/api/auth/photo/" + filename);
             userRepository.save(user);
             auditLogService.log(userId, AuditEventType.SETTINGS_UPDATED, "USER", "Profile photo updated");
             return mapToProfile(user);
+        } catch (IllegalArgumentException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Failed to save photo", e);
         }
     }
 
     public org.springframework.core.io.Resource getProfilePhoto(String filename) {
+        if (filename == null || filename.isBlank() || filename.contains("..") || filename.contains("/") || filename.contains("\\")) {
+            throw new ResourceNotFoundException("Invalid photo filename");
+        }
         try {
-            java.nio.file.Path path = java.nio.file.Paths.get("uploads/profiles/", filename);
+            java.nio.file.Path baseDir = java.nio.file.Paths.get(uploadDir, "profiles").toAbsolutePath().normalize();
+            java.nio.file.Path path = baseDir.resolve(filename).normalize();
+            if (!path.startsWith(baseDir)) {
+                throw new ResourceNotFoundException("Photo not found");
+            }
             org.springframework.core.io.Resource resource = new org.springframework.core.io.UrlResource(path.toUri());
             if (resource.exists() && resource.isReadable()) {
                 return resource;
             } else {
-                throw new RuntimeException("Could not read the file!");
+                throw new ResourceNotFoundException("Photo not found");
             }
+        } catch (ResourceNotFoundException e) {
+            throw e;
         } catch (Exception e) {
-            throw new RuntimeException("Error: " + e.getMessage());
+            throw new RuntimeException("Failed to read profile photo", e);
         }
     }
 

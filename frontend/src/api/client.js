@@ -1,7 +1,16 @@
 import axios from 'axios';
 
 // Support both VITE_API_BASE_URL and VITE_API_URL (legacy) for compatibility
-export const API_BASE = import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:8080';
+const rawApiBase =
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') ||
+  'http://localhost:8080';
+
+if (import.meta.env.PROD && !import.meta.env.VITE_API_BASE_URL && !import.meta.env.VITE_API_URL) {
+  console.warn('[SafeKeep] VITE_API_BASE_URL is not set in production build; falling back to http://localhost:8080');
+}
+
+export const API_BASE = rawApiBase.replace(/\/+$/, '');
 
 const api = axios.create({
   baseURL: API_BASE,
@@ -17,14 +26,22 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle 401 — clear token and redirect to login.
+// Handle 401 — clear token and redirect to login, except on auth endpoints where inline errors must stay visible.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = error.config?.url || '';
+    const isAuthAttempt =
+      requestUrl.includes('/api/auth/login') ||
+      requestUrl.includes('/api/auth/register') ||
+      requestUrl.includes('/api/auth/verify-email');
+
+    if (error.response?.status === 401 && !isAuthAttempt) {
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
-      window.location.href = '/login';
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
     }
     return Promise.reject(error);
   }
@@ -96,12 +113,6 @@ export const vaultApi = {
    * The existing DEK is re-used (no re-key needed for content updates).
    */
   update: (id, encryptedPayload) => api.put(`/api/vault/items/${id}`, encryptedPayload),
-
-  /**
-   * Downloads the encrypted file blob for a vault item.
-   * The caller decrypts the returned blob using vault.js#decryptFile.
-   */
-  download: (id) => api.get(`/api/vault/items/${id}/download`, { responseType: 'json' }),
 
   /** Soft-deletes a vault item. Password verification is done client-side before calling. */
   delete: (id) => api.delete(`/api/vault/items/${id}`),

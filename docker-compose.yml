@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
@@ -30,27 +28,33 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/safekeep
       SPRING_DATASOURCE_USERNAME: safekeep_user
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-changeme_dev}
-      APP_JWT_SECRET: ${JWT_SECRET}
-      APP_RELEASE_TOKEN_SECRET: ${RELEASE_TOKEN_SECRET}
-      SPRING_MAIL_USERNAME: ${MAIL_USERNAME}
-      SPRING_MAIL_PASSWORD: ${MAIL_PASSWORD}
-      APP_BASE_URL: ${BASE_URL:-http://localhost:5173}
+      APP_JWT_SECRET: ${JWT_SECRET:-dGhpcyBpcyBhIGRldi1vbmx5IHNlY3JldCBrZXkgdGhhdCBtdXN0IGJlIGNoYW5nZWQgaW4gcHJvZHVjdGlvbiEhIQ==}
+      APP_RELEASE_TOKEN_SECRET: ${RELEASE_TOKEN_SECRET:-local-dev-release-token-secret-change-in-prod}
+      BREVO_API_KEY: ${BREVO_API_KEY:-your-brevo-api-key}
+      MAIL_USERNAME: ${MAIL_USERNAME:-noreply@safekeep.com}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
+      APP_UPLOAD_DIR: /app/uploads
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
     ports:
       - "8080:8080"
+    volumes:
+      - uploads_data:/app/uploads
     restart: unless-stopped
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${API_BASE_URL:-http://localhost:8080}
     container_name: safekeep_frontend
     depends_on:
       - backend
     ports:
       - "5173:80"
-    environment:
-      VITE_API_BASE_URL: ${API_BASE_URL:-http://localhost:8080}
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  uploads_data:
