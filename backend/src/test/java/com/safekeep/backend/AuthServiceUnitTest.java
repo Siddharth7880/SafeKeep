@@ -1,4 +1,4 @@
-﻿package com.safekeep.backend;
+package com.safekeep.backend;
 
 import com.safekeep.backend.dto.request.RegisterRequest;
 import com.safekeep.backend.dto.response.AuthResponse;
@@ -50,9 +50,9 @@ class AuthServiceUnitTest {
 
     @BeforeEach
     void setUp() {
-        when(aesEncryptionUtil.generateSalt()).thenReturn(new byte[32]);
-        when(aesEncryptionUtil.toBase64(any())).thenReturn("base64salt==");
-        when(passwordEncoder.encode(any())).thenReturn("$2a$12$hashedpassword");
+        lenient().when(aesEncryptionUtil.generateSalt()).thenReturn(new byte[32]);
+        lenient().when(aesEncryptionUtil.toBase64(any())).thenReturn("base64salt==");
+        lenient().when(passwordEncoder.encode(any())).thenReturn("$2a$12$hashedpassword");
     }
 
     // ==================== Register ====================

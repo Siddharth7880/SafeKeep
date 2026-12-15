@@ -1,4 +1,4 @@
-﻿package com.safekeep.backend;
+package com.safekeep.backend;
 
 import com.safekeep.backend.config.RateLimitFilter;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,6 +66,6 @@ class RateLimitFilterTest {
         MockHttpServletResponse blocked = req("POST","/api/auth/register","9.9.9.9");
         assertThat(blocked.getStatus()).isEqualTo(429);
         assertThat(blocked.getContentType()).contains("application/json");
-        assertThat(blocked.getContentAsString()).contains('"status":429');
+        assertThat(blocked.getContentAsString()).contains("\"status\":429");
     }
 }

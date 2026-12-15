@@ -1,4 +1,4 @@
-﻿package com.safekeep.backend;
+package com.safekeep.backend;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.safekeep.backend.entity.User;
