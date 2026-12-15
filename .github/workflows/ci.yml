@@ -25,7 +25,9 @@ jobs:
 
       - name: Build and run unit tests
         working-directory: backend
-        run: ./mvnw -B test -Dtest="AesEncryptionUtilTest,JwtUtilTest,RateLimitFilterTest,AuthServiceUnitTest,RecipientServiceUnitTest" -DfailIfNoTests=false
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test -Dtest="AesEncryptionUtilTest,JwtUtilTest,RateLimitFilterTest,AuthServiceUnitTest,RecipientServiceUnitTest" -DfailIfNoTests=false
 
       - name: Compile production code
         working-directory: backend
@@ -56,7 +58,9 @@ jobs:
           APP_JWT_SECRET: ${{ secrets.APP_JWT_SECRET || 'ci-test-jwt-secret-minimum-32-chars-long' }}
           APP_RELEASE_TOKEN_SECRET: ${{ secrets.APP_RELEASE_TOKEN_SECRET || 'ci-test-release-secret-32-chars!!' }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY || 'test-brevo-key' }}
-        run: ./mvnw -B test -Dtest="VaultIntegrationTest,AuthControllerIntegrationTest" -DfailIfNoTests=false
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test -Dtest="VaultIntegrationTest,AuthControllerIntegrationTest" -DfailIfNoTests=false
 
   # ==================== Frontend ====================
   frontend:
@@ -67,10 +71,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
